@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class TenantSettingsOut(BaseModel):
     timezone: str
+    date_format: str
     week_start: str
     locale: str
     screenshot_interval_min: int
@@ -37,6 +38,11 @@ class TenantUpdate(BaseModel):
 
 class TenantSettingsUpdate(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
+    date_format: str | None = Field(
+        default=None,
+        max_length=32,
+        pattern=r"^(yyyy|yy|MMMM|MMM|MM|dd|HH|mm|ss|[\s:/.,\-])+$",
+    )
     week_start: str | None = None
     locale: str | None = Field(default=None, max_length=16)
     screenshot_interval_min: int | None = Field(default=None, ge=1, le=120)

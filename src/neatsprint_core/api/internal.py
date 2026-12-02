@@ -68,6 +68,24 @@ async def tenant_time_policy(
     return JSONResponse(envelope(request, {"allow_time_without_sprint": allow}))
 
 
+@router.get("/tenants/{tenant_id}/display-settings", summary="Display settings for a tenant")
+async def tenant_display_settings(
+    tenant_id: UUID, _: BootstrapDep, request: Request, session: SessionDep
+) -> JSONResponse:
+    settings = await session.get(TenantSettings, tenant_id)
+    return JSONResponse(
+        envelope(
+            request,
+            {
+                "timezone": settings.timezone if settings is not None else "UTC",
+                "date_format": (
+                    settings.date_format if settings is not None else "yyyy-MM-dd HH:mm"
+                ),
+            },
+        )
+    )
+
+
 @router.get("/tenants/{tenant_id}/limits", summary="Plan limits for a tenant")
 async def tenant_limits(
     tenant_id: str, _: BootstrapDep, request: Request, session: SessionDep

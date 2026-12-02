@@ -59,6 +59,10 @@ class TenantSettings(Base):
         primary_key=True,
     )
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    date_format: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="yyyy-MM-dd HH:mm",
+        server_default="yyyy-MM-dd HH:mm",
+    )
     week_start: Mapped[str] = mapped_column(String(8), nullable=False, default="monday")
     locale: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     screenshot_interval_min: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
