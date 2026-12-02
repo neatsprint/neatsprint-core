@@ -56,6 +56,7 @@ async def _tenant_payload(session: AsyncSession, tenant_id: UUID) -> dict[str, A
         created_at=tenant.created_at,
         settings=TenantSettingsOut(
             timezone=settings.timezone,
+            date_format=settings.date_format,
             week_start=settings.week_start,
             locale=settings.locale,
             screenshot_interval_min=settings.screenshot_interval_min,
