@@ -73,10 +73,12 @@ async def tenant_display_settings(
     tenant_id: UUID, _: BootstrapDep, request: Request, session: SessionDep
 ) -> JSONResponse:
     settings = await session.get(TenantSettings, tenant_id)
+    tenant = await session.get(Tenant, tenant_id)
     return JSONResponse(
         envelope(
             request,
             {
+                "name": tenant.name if tenant is not None else None,
                 "timezone": settings.timezone if settings is not None else "UTC",
                 "date_format": (
                     settings.date_format if settings is not None else "yyyy-MM-dd HH:mm"
