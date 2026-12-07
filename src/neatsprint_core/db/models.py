@@ -74,6 +74,9 @@ class TenantSettings(Base):
     allow_time_without_sprint: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    idle_threshold_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
 
 
 class Application(Base):

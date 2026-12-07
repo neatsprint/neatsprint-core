@@ -65,7 +65,13 @@ async def tenant_time_policy(
 ) -> JSONResponse:
     settings = await session.get(TenantSettings, tenant_id)
     allow = settings.allow_time_without_sprint if settings is not None else True
-    return JSONResponse(envelope(request, {"allow_time_without_sprint": allow}))
+    idle = settings.idle_threshold_minutes if settings is not None else 5
+    return JSONResponse(
+        envelope(
+            request,
+            {"allow_time_without_sprint": allow, "idle_threshold_minutes": idle},
+        )
+    )
 
 
 @router.get("/tenants/{tenant_id}/display-settings", summary="Display settings for a tenant")

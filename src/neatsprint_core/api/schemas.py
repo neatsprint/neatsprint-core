@@ -19,6 +19,7 @@ class TenantSettingsOut(BaseModel):
     aggregation_threshold: int
     domain_auto_join: bool
     allow_time_without_sprint: bool
+    idle_threshold_minutes: int
 
 
 class TenantOut(BaseModel):
@@ -52,6 +53,7 @@ class TenantSettingsUpdate(BaseModel):
     aggregation_threshold: int | None = Field(default=None, ge=0, le=100)
     domain_auto_join: bool | None = None
     allow_time_without_sprint: bool | None = None
+    idle_threshold_minutes: int | None = Field(default=None, ge=1, le=60)
 
     @field_validator("week_start")
     @classmethod
