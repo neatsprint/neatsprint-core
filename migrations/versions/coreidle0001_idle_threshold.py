@@ -1,7 +1,7 @@
 """Add the idle-threshold tenant setting (ADR-022).
 
 Revision ID: coreidle0001
-Revises: coretime0001
+Revises: coredate0001
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "coreidle0001"
-down_revision = "coretime0001"
+down_revision = "coredate0001"
 branch_labels = None
 depends_on = None
 
