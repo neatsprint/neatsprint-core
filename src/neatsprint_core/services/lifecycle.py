@@ -39,10 +39,9 @@ from neatsprint_core.db.models import (
     TenantTombstone,
 )
 
-BACKUP_SERVICES = ("iam", "team", "task", "chat", "worklog")
-# Monitoring, AI and Reports hold tenant data too; they expose purge now and gain
-# export/import in the second pass (approved scope in TENANT_LIFECYCLE.md section 11).
-PURGE_SERVICES = BACKUP_SERVICES + ("monitoring", "ai", "reports")
+BACKUP_SERVICES = ("iam", "team", "task", "chat", "worklog", "monitoring", "ai", "reports")
+# Every tenant-data service now exports, imports and purges through the same endpoints.
+PURGE_SERVICES = BACKUP_SERVICES
 CORE_EXCLUDE = {"tenant_operations", "tenant_tombstones", "outbox_events"}
 MANIFEST_VERSION = 1
 
