@@ -17,8 +17,10 @@ from neatsprint_lib.errors import install_error_handlers
 from neatsprint_lib.events import run_relay
 from neatsprint_lib.logging import configure_logging
 
+from neatsprint_core.api import lifecycle_api  # noqa: F401 - registers lifecycle routes on the internal router
 from neatsprint_core.api.core import router as core_router
 from neatsprint_core.api.internal import router as internal_router
+from neatsprint_core.api.tenancy_api import router as tenancy_router
 from neatsprint_core.services.catalogue import ensure_catalogue
 from neatsprint_core.settings import settings
 
@@ -57,6 +59,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         except Exception:  # noqa: BLE001 - readiness reports an unusable database
             logger.exception("catalogue_seed_failed")
 
+    cache: Any = None
+    if settings.redis_url:
+        from redis.asyncio import Redis
+
+        cache = Redis.from_url(settings.redis_url)
+        app.state.redis = cache
+
     outbox_stop: asyncio.Event | None = None
     outbox_task: asyncio.Task[None] | None = None
     if engine is not None and settings.redis_url and settings.outbox_enabled:
@@ -73,6 +82,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if cache is not None:
+            await cache.aclose()
         if outbox_stop is not None:
             outbox_stop.set()
         if outbox_task is not None:
@@ -119,6 +130,7 @@ async def ping() -> dict[str, str]:
 
 app.include_router(core_router, prefix="/api/v1")
 app.include_router(internal_router)
+app.include_router(tenancy_router)
 
 
 @app.get("/", include_in_schema=False)
