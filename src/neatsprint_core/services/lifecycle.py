@@ -176,13 +176,12 @@ async def _purge_services(
 def _resolve_artifact(backup_dir: str, name: str) -> Path:
     if not ARCHIVE_NAME.match(name):
         raise ApiError(422, "validation_failed", "Provide an archive file name only.")
-    base = Path(backup_dir).resolve()
-    path = (base / name).resolve()
-    if path.parent != base:
-        raise ApiError(422, "validation_failed", "Provide an archive file name only.")
-    if not path.is_file():
-        raise ApiError(404, "not_found", "Backup archive not found.")
-    return path
+    # Enumerate the directory rather than joining a request value into a path: the name is only
+    # ever compared, never used as a path component.
+    for candidate in Path(backup_dir).glob("*.nsbk"):
+        if candidate.name == name and candidate.is_file():
+            return candidate
+    raise ApiError(404, "not_found", "Backup archive not found.")
 
 
 def _iso(value: datetime | None) -> str | None:
