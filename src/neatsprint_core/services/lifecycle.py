@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import logging
+import re
 import tempfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -46,6 +47,8 @@ CORE_EXCLUDE = {"tenant_operations", "tenant_tombstones", "outbox_events"}
 MANIFEST_VERSION = 1
 
 logger = logging.getLogger(__name__)
+
+ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.nsbk$")
 
 
 def _now() -> datetime:
@@ -171,10 +174,13 @@ async def _purge_services(
 
 
 def _resolve_artifact(backup_dir: str, name: str) -> Path:
-    if "/" in name or "\\" in name or name in {"", ".", ".."}:
+    if not ARCHIVE_NAME.match(name):
         raise ApiError(422, "validation_failed", "Provide an archive file name only.")
-    path = Path(backup_dir) / name
-    if not path.exists():
+    base = Path(backup_dir).resolve()
+    path = (base / name).resolve()
+    if path.parent != base:
+        raise ApiError(422, "validation_failed", "Provide an archive file name only.")
+    if not path.is_file():
         raise ApiError(404, "not_found", "Backup archive not found.")
     return path
 
