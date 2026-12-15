@@ -33,6 +33,10 @@ class RestoreRequest(BaseModel):
     slug: str | None = Field(default=None, min_length=2, max_length=64)
 
 
+class PruneRequest(BaseModel):
+    retention_days: int | None = Field(default=None, ge=1, le=365)
+
+
 async def _tenant(session: AsyncSession, tenant_id: UUID) -> Tenant:
     tenant = await session.get(Tenant, tenant_id)
     if tenant is None:
@@ -128,6 +132,45 @@ async def restore_tenant(
             "detail": operation.detail,
         },
     )
+
+
+@router.get(
+    "/tenants/{tenant_id}/backups",
+    summary="List a tenant's backup archives",
+)
+async def list_tenant_backups(
+    tenant_id: UUID, _: BootstrapDep, request: Request, session: SessionDep
+) -> object:
+    rows = await lifecycle.list_backups(session, tenant_id)
+    return envelope(request, rows)
+
+
+@router.post(
+    "/backups/prune",
+    summary="Delete archives past retention, keeping the newest per tenant",
+)
+async def prune_archives(
+    payload: PruneRequest, _: BootstrapDep, request: Request, session: SessionDep
+) -> object:
+    result = await lifecycle.prune_backups(
+        session, request.app.state.settings, payload.retention_days
+    )
+    return envelope(request, result)
+
+
+@router.delete(
+    "/tenant-operations/{operation_id}/artifact",
+    summary="Delete one backup archive",
+)
+async def delete_archive(
+    operation_id: UUID, _: BootstrapDep, request: Request, session: SessionDep
+) -> object:
+    operation = await session.get(TenantOperation, operation_id)
+    if operation is None or not operation.artifact:
+        raise ApiError(404, "not_found", "No archive for that operation.")
+    removed = await lifecycle.delete_artifact(request.app.state.settings, operation)
+    await session.commit()
+    return envelope(request, {"removed": removed, "artifact": operation.artifact})
 
 
 @router.get("/tenant-operations/{operation_id}", summary="Read a lifecycle operation")
