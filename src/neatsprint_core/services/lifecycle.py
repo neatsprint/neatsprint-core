@@ -14,8 +14,9 @@ import json
 import logging
 import re
 import tempfile
+import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -30,7 +31,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from neatsprint_core import tenant_archive
+from neatsprint_core import blob_store, metrics, tenant_archive
 from neatsprint_core.db.models import (
     Tenant,
     TenantApplication,
@@ -187,6 +188,11 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _archive_key(settings: Any, tenant: Tenant, artifact: str) -> str:
+    prefix = settings.backup_s3_prefix.strip("/")
+    return f"{prefix}/{tenant.id}/{artifact}"
+
+
 def _parse(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
@@ -205,6 +211,7 @@ async def backup(
     operation = _start(session, tenant.id, "BACKUP", actor)
     await session.commit()
     await session.refresh(operation)
+    started = time.perf_counter()
 
     workdir = Path(tempfile.mkdtemp(prefix="nsbk-"))
     try:
@@ -250,6 +257,20 @@ async def backup(
                     }
                 )
 
+        # Avatars, attachments and exports live in object storage; screenshots are excluded.
+        blobs = await run_in_threadpool(
+            blob_store.export_blobs, settings, tenant.id, workdir
+        )
+        counts["blobs"] = int(blobs["count"])
+        parts.append(
+            {
+                "service": "blobs",
+                "file": blob_store.INDEX_PATH,
+                "rows": int(blobs["count"]),
+                "sha256": _digest(workdir / blob_store.INDEX_PATH),
+            }
+        )
+
         manifest = {
             "format": tenant_archive.FORMAT,
             "version": MANIFEST_VERSION,
@@ -268,6 +289,7 @@ async def backup(
                 "credentials": True,
                 "services": list(BACKUP_SERVICES),
             },
+            "blobs": blobs,
             "parts": parts,
         }
         (workdir / "manifest.json").write_text(
@@ -276,21 +298,38 @@ async def backup(
 
         stamp = _now().strftime("%Y%m%dT%H%M%SZ")
         artifact = f"{tenant.slug}-{stamp}.nsbk"
+        destination = Path(settings.backup_dir) / artifact
         packed = await run_in_threadpool(
             tenant_archive.pack,
             workdir,
-            Path(settings.backup_dir) / artifact,
+            destination,
             passphrase,
         )
-        _finish(operation, detail={"counts": counts, **packed})
+        detail: dict[str, Any] = {"counts": counts, **packed}
+        if settings.backup_s3_bucket:
+            s3_key = _archive_key(settings, tenant, artifact)
+            await run_in_threadpool(
+                blob_store.upload_archive,
+                settings,
+                settings.backup_s3_bucket,
+                s3_key,
+                destination,
+            )
+            detail["s3"] = {"bucket": settings.backup_s3_bucket, "key": s3_key}
+        _finish(operation, detail=detail)
         operation.artifact = artifact
         await session.commit()
+        metrics.record("succeeded", time.perf_counter() - started)
         return operation
-    except ApiError:
+    except ApiError as exc:
+        _fail(operation, exc)
+        await session.commit()
+        metrics.record("failed", time.perf_counter() - started)
         raise
     except Exception as exc:  # noqa: BLE001 - the operation row must record the cause
         _fail(operation, exc)
         await session.commit()
+        metrics.record("failed", time.perf_counter() - started)
         raise ApiError(502, "backup_failed", f"Tenant backup failed: {exc}") from exc
     finally:
         import shutil
@@ -400,6 +439,15 @@ async def restore(
                             f"{name}: imported {total} rows, manifest says {part['rows']}"
                         )
                     counts[name] = total
+            restored_blobs = await run_in_threadpool(
+                blob_store.import_blobs, settings, target, workdir
+            )
+            counts["blobs"] = restored_blobs
+            expected_blobs = int((manifest.get("blobs") or {}).get("count") or 0)
+            if restored_blobs != expected_blobs:
+                raise RuntimeError(
+                    f"blobs: restored {restored_blobs}, manifest says {expected_blobs}"
+                )
             await _invalidate_status_cache(request, target)
             _finish(operation, detail={"counts": counts, "source": filename})
             await session.commit()
@@ -433,6 +481,7 @@ async def _rollback_restore(settings: Any, tenant_id: UUID, session: AsyncSessio
     try:
         await _purge_services(settings, tenant_id, PURGE_SERVICES)
     finally:
+        await run_in_threadpool(blob_store.delete_prefix, settings, tenant_id)
         await purge_tenant(session, tenant_id, metadata=Base.metadata, exclude=CORE_EXCLUDE)
         await session.execute(
             delete(TenantSettings).where(TenantSettings.tenant_id == tenant_id)
@@ -501,6 +550,9 @@ async def purge(
     try:
         counts = await _purge_services(settings, tenant.id, PURGE_SERVICES)
         counts["core"] = await _purge_core(session, tenant)
+        counts["objects"] = await run_in_threadpool(
+            blob_store.delete_prefix, settings, tenant.id
+        )
         await _invalidate_status_cache(request, tenant.id)
         last_backup = await session.scalar(
             select(TenantOperation.artifact)
@@ -536,3 +588,99 @@ async def _purge_core(session: AsyncSession, tenant: Tenant) -> int:
     deleted = sum(counts.values())
     await session.execute(delete(Tenant).where(Tenant.id == tenant.id))
     return deleted + 1
+
+
+async def list_backups(session: AsyncSession, tenant_id: UUID) -> list[dict[str, Any]]:
+    rows = (
+        await session.execute(
+            select(TenantOperation)
+            .where(
+                TenantOperation.tenant_id == tenant_id,
+                TenantOperation.kind == "BACKUP",
+                TenantOperation.status == "SUCCEEDED",
+            )
+            .order_by(TenantOperation.created_at.desc())
+        )
+    ).scalars()
+    return [
+        {
+            "operation_id": str(operation.id),
+            "artifact": operation.artifact,
+            "created_at": _iso(operation.created_at),
+            "counts": (operation.detail or {}).get("counts", {}),
+            "s3": (operation.detail or {}).get("s3"),
+            "pruned_at": (operation.detail or {}).get("pruned_at"),
+        }
+        for operation in rows
+    ]
+
+
+def _artifact_path(settings: Any, artifact: str | None) -> Path | None:
+    if not artifact:
+        return None
+    candidate = Path(settings.backup_dir) / artifact
+    return candidate if candidate.is_file() else None
+
+
+async def delete_artifact(
+    settings: Any, operation: TenantOperation
+) -> int:
+    """Delete one archive locally and, when recorded, from object storage."""
+    removed = 0
+    path = _artifact_path(settings, operation.artifact)
+    if path is not None:
+        path.unlink(missing_ok=True)
+        removed += 1
+    detail = dict(operation.detail or {})
+    s3 = detail.get("s3") or {}
+    if s3.get("bucket") and s3.get("key"):
+        await run_in_threadpool(
+            blob_store.delete_key, settings, str(s3["bucket"]), str(s3["key"])
+        )
+        removed += 1
+    detail["pruned_at"] = _iso(_now())
+    operation.detail = detail
+    return removed
+
+
+async def prune_backups(
+    session: AsyncSession, settings: Any, retention_days: int | None = None
+) -> dict[str, int]:
+    """Keep the newest archive per tenant and delete expired ones.
+
+    Operation rows stay for audit; the detail records ``pruned_at`` and the archive name remains
+    visible so an operator can see what existed. A purged tenant's archives are included because
+    this walks backup operations, not the tenant table.
+    """
+    days = int(retention_days if retention_days is not None else settings.backup_retention_days)
+    if days < 1:
+        raise ApiError(422, "validation_failed", "Retention must be at least one day.")
+    cutoff = _now() - timedelta(days=days)
+    rows = (
+        await session.execute(
+            select(TenantOperation)
+            .where(
+                TenantOperation.kind == "BACKUP",
+                TenantOperation.status == "SUCCEEDED",
+            )
+            .order_by(TenantOperation.tenant_id, TenantOperation.created_at.desc())
+        )
+    ).scalars()
+
+    newest: set[UUID] = set()
+    deleted = 0
+    kept = 0
+    for operation in rows:
+        if operation.tenant_id not in newest:
+            newest.add(operation.tenant_id)
+            kept += 1
+            continue
+        if (operation.detail or {}).get("pruned_at"):
+            continue
+        if operation.created_at and operation.created_at >= cutoff:
+            kept += 1
+            continue
+        deleted += await delete_artifact(settings, operation)
+    await session.commit()
+    return {"deleted": deleted, "kept": kept, "tenants": len(newest)}
+
