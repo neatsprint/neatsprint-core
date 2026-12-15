@@ -359,15 +359,16 @@ async def restore(
                 None,
             )
             if core_part is not None:
-                counts.update(
-                    await import_tenant(
-                        session,
-                        target,
-                        _gzip_lines(workdir / core_part["file"]),
-                        metadata=Base.metadata,
-                        exclude=CORE_EXCLUDE,
-                    )
+                imported = await import_tenant(
+                    session,
+                    target,
+                    _gzip_lines(workdir / core_part["file"]),
+                    metadata=Base.metadata,
+                    exclude=CORE_EXCLUDE,
                 )
+                # Keep the operation detail shaped like every other service: one row total, so a
+                # backup and its restore are directly comparable.
+                counts["core"] = sum(imported.values())
             if await session.get(TenantSettings, target) is None:
                 session.add(TenantSettings(tenant_id=target))
             await session.commit()
@@ -444,17 +445,32 @@ async def _rollback_restore(settings: Any, tenant_id: UUID, session: AsyncSessio
 
 
 async def suspend(session: AsyncSession, request: Request, tenant: Tenant) -> None:
+    # Revoke first, then suspend: a failed revocation must not leave a "suspended" tenant whose
+    # refresh tokens still work.
+    settings = request.app.state.settings
+    token = _token(settings)
+    try:
+        async with httpx.AsyncClient(timeout=settings.backup_http_timeout_seconds) as client:
+            response = await client.request(
+                "DELETE",
+                f"{_service_url(settings, 'iam')}/internal/tenants/{tenant.id}/sessions",
+                headers={"X-Service-Token": token},
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError(
+            502,
+            "session_revocation_failed",
+            f"IAM could not revoke the tenant's sessions: {exc}",
+        ) from exc
+    if response.status_code != 200:
+        raise ApiError(
+            502,
+            "session_revocation_failed",
+            f"IAM refused the tenant's session revocation ({response.status_code}).",
+        )
     tenant.status = "SUSPENDED"
     await session.commit()
     await _invalidate_status_cache(request, tenant.id)
-    settings = request.app.state.settings
-    token = _token(settings)
-    async with httpx.AsyncClient(timeout=settings.backup_http_timeout_seconds) as client:
-        await client.request(
-            "DELETE",
-            f"{_service_url(settings, 'iam')}/internal/tenants/{tenant.id}/sessions",
-            headers={"X-Service-Token": token},
-        )
 
 
 async def resume(session: AsyncSession, request: Request, tenant: Tenant) -> None:
