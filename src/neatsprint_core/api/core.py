@@ -67,6 +67,8 @@ async def _tenant_payload(session: AsyncSession, tenant_id: UUID) -> dict[str, A
             domain_auto_join=settings.domain_auto_join,
             allow_time_without_sprint=settings.allow_time_without_sprint,
             idle_threshold_minutes=settings.idle_threshold_minutes,
+            min_agent_version=settings.min_agent_version,
+            enforce_agent_version=settings.enforce_agent_version,
         ),
     ).model_dump(mode="json")
 
@@ -126,7 +128,14 @@ async def update_settings(
         settings = TenantSettings(tenant_id=principal.tenant_id)
         session.add(settings)
 
-    data = payload.model_dump(exclude_none=True)
+    data = payload.model_dump(exclude_unset=True)
+    # Every field except the nullable minimum agent version keeps the old "null means omit"
+    # PATCH semantics; explicit null on `min_agent_version` clears the tenant policy.
+    data = {
+        field: value
+        for field, value in data.items()
+        if value is not None or field == "min_agent_version"
+    }
     low = data.get("screenshot_interval_min", settings.screenshot_interval_min)
     high = data.get("screenshot_interval_max", settings.screenshot_interval_max)
     if low > high:

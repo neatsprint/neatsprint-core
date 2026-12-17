@@ -78,6 +78,10 @@ class TenantSettings(Base):
     idle_threshold_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5, server_default="5"
     )
+    min_agent_version: Mapped[str | None] = mapped_column(String(32))
+    enforce_agent_version: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class Application(Base):

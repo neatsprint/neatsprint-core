@@ -19,6 +19,10 @@ class Settings(ServiceSettings):
     backup_s3_prefix: str = "backups/tenant-archives"
     backup_retention_days: int = 14
 
+    # Deployment-wide floor for desktop agent versions (ADR-049). Tenants can set a higher
+    # minimum but cannot lower this floor; the floor is always enforced when set.
+    platform_min_agent_version: str | None = None
+
     # Object storage used for tenant blobs (avatars, attachments, exports). Screenshots are
     # never archived; purge removes the whole tenant prefix.
     s3_endpoint: str | None = None
