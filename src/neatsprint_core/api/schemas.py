@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from neatsprint_core.services.agent_policy import VERSION_PATTERN
+
 
 class TenantSettingsOut(BaseModel):
     timezone: str
@@ -20,6 +22,8 @@ class TenantSettingsOut(BaseModel):
     domain_auto_join: bool
     allow_time_without_sprint: bool
     idle_threshold_minutes: int
+    min_agent_version: str | None = None
+    enforce_agent_version: bool = False
 
 
 class TenantOut(BaseModel):
@@ -54,6 +58,8 @@ class TenantSettingsUpdate(BaseModel):
     domain_auto_join: bool | None = None
     allow_time_without_sprint: bool | None = None
     idle_threshold_minutes: int | None = Field(default=None, ge=1, le=60)
+    min_agent_version: str | None = Field(default=None, pattern=VERSION_PATTERN)
+    enforce_agent_version: bool | None = None
 
     @field_validator("week_start")
     @classmethod

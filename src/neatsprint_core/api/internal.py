@@ -4,7 +4,7 @@ import secrets
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 from neatsprint_lib.db import get_session
 from neatsprint_lib.errors import ApiError
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from neatsprint_core.api.responses import envelope
 from neatsprint_core.api.schemas import ProvisionTenantRequest
 from neatsprint_core.db.models import Plan, Tenant, TenantSettings
+from neatsprint_core.services.agent_policy import evaluate_agent_policy
 from neatsprint_core.services.catalogue import provision_tenant
 
 router = APIRouter(prefix="/internal", tags=["internal"])
@@ -72,6 +73,31 @@ async def tenant_time_policy(
             {"allow_time_without_sprint": allow, "idle_threshold_minutes": idle},
         )
     )
+
+
+@router.get(
+    "/tenants/{tenant_id}/agent-policy",
+    summary="Agent version policy decision for a tenant",
+)
+async def tenant_agent_policy(
+    tenant_id: UUID,
+    _: BootstrapDep,
+    request: Request,
+    session: SessionDep,
+    agent_version: str | None = Query(default=None, max_length=64),
+) -> JSONResponse:
+    """Evaluate the tenant minimum and deployment floor for a reported agent version."""
+
+    tenant_settings = await session.get(TenantSettings, tenant_id)
+    result = evaluate_agent_policy(
+        agent_version=agent_version,
+        tenant_min_version=tenant_settings.min_agent_version if tenant_settings else None,
+        enforce_tenant_version=(
+            tenant_settings.enforce_agent_version if tenant_settings else False
+        ),
+        platform_min_version=request.app.state.settings.platform_min_agent_version,
+    )
+    return JSONResponse(envelope(request, result))
 
 
 @router.get("/tenants/{tenant_id}/display-settings", summary="Display settings for a tenant")
