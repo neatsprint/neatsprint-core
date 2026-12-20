@@ -24,6 +24,7 @@ class TenantSettingsOut(BaseModel):
     idle_threshold_minutes: int
     min_agent_version: str | None = None
     enforce_agent_version: bool = False
+    require_managed_devices: bool = False
 
 
 class TenantOut(BaseModel):
@@ -60,6 +61,7 @@ class TenantSettingsUpdate(BaseModel):
     idle_threshold_minutes: int | None = Field(default=None, ge=1, le=60)
     min_agent_version: str | None = Field(default=None, pattern=VERSION_PATTERN)
     enforce_agent_version: bool | None = None
+    require_managed_devices: bool | None = None
 
     @field_validator("week_start")
     @classmethod

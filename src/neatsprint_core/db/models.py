@@ -82,6 +82,9 @@ class TenantSettings(Base):
     enforce_agent_version: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    require_managed_devices: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class Application(Base):
