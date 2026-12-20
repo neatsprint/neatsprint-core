@@ -44,6 +44,7 @@ def evaluate_agent_policy(
     tenant_min_version: str | None,
     enforce_tenant_version: bool,
     platform_min_version: str | None,
+    require_managed_devices: bool = False,
 ) -> dict[str, Any]:
     """Return the policy decision for one device request.
 
@@ -71,6 +72,7 @@ def evaluate_agent_policy(
         "status": "NOT_CONFIGURED",
         "enforced": False,
         "allowed": True,
+        "require_managed_devices": bool(require_managed_devices),
     }
     if effective_valid is None:
         return result

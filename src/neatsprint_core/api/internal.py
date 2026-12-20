@@ -96,6 +96,9 @@ async def tenant_agent_policy(
             tenant_settings.enforce_agent_version if tenant_settings else False
         ),
         platform_min_version=request.app.state.settings.platform_min_agent_version,
+        require_managed_devices=(
+            tenant_settings.require_managed_devices if tenant_settings else False
+        ),
     )
     return JSONResponse(envelope(request, result))
 

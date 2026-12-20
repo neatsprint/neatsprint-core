@@ -69,6 +69,7 @@ async def _tenant_payload(session: AsyncSession, tenant_id: UUID) -> dict[str, A
             idle_threshold_minutes=settings.idle_threshold_minutes,
             min_agent_version=settings.min_agent_version,
             enforce_agent_version=settings.enforce_agent_version,
+            require_managed_devices=settings.require_managed_devices,
         ),
     ).model_dump(mode="json")
 

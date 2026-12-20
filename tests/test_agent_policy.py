@@ -15,12 +15,14 @@ def _evaluate(
     tenant: str | None = None,
     enforce: bool = False,
     platform: str | None = None,
+    require_managed: bool = False,
 ) -> dict[str, object]:
     return evaluate_agent_policy(
         agent_version=agent,
         tenant_min_version=tenant,
         enforce_tenant_version=enforce,
         platform_min_version=platform,
+        require_managed_devices=require_managed,
     )
 
 
@@ -86,6 +88,16 @@ def test_unknown_or_missing_version_is_below_a_configured_policy() -> None:
     blocked = _evaluate(agent="not-a-version", tenant="1.2.0", enforce=True)
     assert blocked["status"] == "UPGRADE_REQUIRED"
     assert blocked["allowed"] is False
+
+
+def test_managed_device_requirement_is_carried_in_the_policy_decision() -> None:
+    off = _evaluate()
+    assert off["require_managed_devices"] is False
+    on = _evaluate(require_managed=True)
+    assert on["require_managed_devices"] is True
+    # The managed-device flag is independent of the agent version floor.
+    assert on["status"] == "NOT_CONFIGURED"
+    assert on["allowed"] is True
 
 
 @pytest.mark.parametrize(
